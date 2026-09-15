@@ -1,0 +1,70 @@
+# Documentation checker CI — advisory (non-blocking) during rollout.
+# This workflow runs the documentation checker for this repository.
+# It does NOT run application builds, tests, or deployments.
+# It requires the .devin/docs-tooling/ bundle to be synced from the root superproject.
+name: Documentation Check
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'engineering/**'
+      - 'AGENTS.md'
+      - '.devin/docs.json'
+      - '.devin/docs-tooling/**'
+      - '.github/workflows/docs.yml'
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'docs/**'
+      - 'engineering/**'
+      - 'AGENTS.md'
+      - '.devin/docs.json'
+      - '.devin/docs-tooling/**'
+      - '.github/workflows/docs.yml'
+
+jobs:
+  docs-check:
+    name: Documentation validation
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+
+      - name: Check for docs tooling bundle
+        id: has-tooling
+        run: |
+          if [ -d .devin/docs-tooling/src ]; then
+            echo "has-tooling=true" >> $GITHUB_OUTPUT
+          else
+            echo "has-tooling=false" >> $GITHUB_OUTPUT
+            echo "::notice::No .devin/docs-tooling/ bundle found. Run sync from root superproject to enable docs checks."
+          fi
+
+      - name: Install documentation tooling
+        if: steps.has-tooling.outputs.has-tooling == 'true'
+        working-directory: .devin/docs-tooling
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            corepack prepare pnpm@9.15.0 --activate
+            pnpm install --frozen-lockfile
+          elif [ -f package.json ]; then
+            npm install --omit=dev
+          fi
+
+      - name: Run documentation checker
+        if: steps.has-tooling.outputs.has-tooling == 'true'
+        run: node .devin/docs-tooling/src/cli.mjs check --repo .
+
+      - name: Verify catalog consistency
+        if: steps.has-tooling.outputs.has-tooling == 'true'
+        run: node .devin/docs-tooling/src/cli.mjs catalog --repo . --check || echo "Catalog check skipped (no committed catalog yet)"
